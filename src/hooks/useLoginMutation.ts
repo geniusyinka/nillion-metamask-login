@@ -1,5 +1,5 @@
-import { Codec, NilauthClient } from "@nillion/nuc";
-import { SecretVaultBuilderClient } from "@nillion/secretvaults";
+import { Builder, type Command, NilauthClient, Validator } from "@nillion/nuc";
+import { NucCmd, SecretVaultBuilderClient } from "@nillion/secretvaults";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { NETWORK_CONFIG } from "@/config";
 import { useLogContext } from "@/context/LogContext";
@@ -20,14 +20,14 @@ async function login(
   const storedRootToken = getStoredRootToken();
   const storedNildbTokens = getStoredNildbTokens();
 
-  if (!storedRootToken || !storedNildbTokens) {
+  if (!storedRootToken) {
     throw new Error("No stored session found to login.");
   }
 
   log("📦 Found stored session, re-hydrating clients...");
-  const nilauthClient = await NilauthClient.create({ 
-    baseUrl: NETWORK_CONFIG.nilauth, 
-    payer: undefined 
+  const nilauthClient = await NilauthClient.create({
+    baseUrl: NETWORK_CONFIG.nilauth,
+    payer: undefined
   });
 
   const nillionClient = await SecretVaultBuilderClient.from({
@@ -39,8 +39,30 @@ async function login(
   });
 
   log("✅ Clients re-hydrated.");
-  const rootToken = Codec.decodeBase64Url(storedRootToken);
-  const nildbTokens = storedNildbTokens;
+
+  log("🔑 Validating stored root token...");
+  const rootToken = await Validator.parse(storedRootToken, {
+    rootIssuers: [nilauthClient.nilauthDid.didString],
+  });
+  log("✅ Root token validated.");
+
+  // Reuse stored nildb tokens if available, otherwise mint fresh ones
+  let nildbTokens: Record<string, string>;
+  if (storedNildbTokens && Object.keys(storedNildbTokens).length > 0) {
+    log("✅ Using stored node tokens.");
+    nildbTokens = storedNildbTokens;
+  } else {
+    log(`🔨 Minting fresh invocation tokens for ${nillionClient.nodes.length} NilDB nodes...`);
+    nildbTokens = {};
+    for (const node of nillionClient.nodes) {
+      nildbTokens[node.id.didString] = await Builder.invocationFrom(rootToken)
+        .audience(node.id)
+        .command(NucCmd.nil.db.root as Command)
+        .expiresIn(86400)
+        .signAndSerialize(signer);
+    }
+    log("✅ All node tokens minted.");
+  }
 
   log("🔍 Checking for existing builder profile...");
   let profileExists = false;
@@ -83,7 +105,7 @@ async function login(
 export const useLoginMutation = () => {
   const { log } = useLogContext();
   const { state } = useNillion();
-  const { getStoredRootToken, getStoredNildbTokens } = usePersistedConnection();
+  const { getStoredRootToken, getStoredNildbTokens, setStoredNildbTokens } = usePersistedConnection();
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -91,6 +113,7 @@ export const useLoginMutation = () => {
     onSuccess: async (data) => {
       log("✅ Session re-established.");
       queryClient.setQueryData(["session"], data);
+      setStoredNildbTokens(data.nildbTokens);
       await queryClient.invalidateQueries({ queryKey: ["subscriptionStatus"] });
       await queryClient.invalidateQueries({ queryKey: ["builderProfile"] });
     },

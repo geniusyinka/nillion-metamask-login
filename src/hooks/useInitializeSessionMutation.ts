@@ -54,6 +54,7 @@ async function initializeSession(
     nildbTokens[node.id.didString] = await Builder.invocationFrom(rootToken)
       .audience(node.id)
       .command(NucCmd.nil.db.root as Command)
+      .expiresIn(86400)
       .signAndSerialize(signer);
   }
   log("✅ All node tokens minted.");

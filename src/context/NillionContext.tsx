@@ -71,9 +71,7 @@ export function NillionProvider({ children }: { children: ReactNode }) {
 
       const nucSigner = Signer.fromWeb3({
         getAddress: async () => account,
-        signTypedData: async (domain, types, message) => {
-          const typeKeys = Object.keys(types || {});
-          const primaryType = typeKeys.find((k) => k !== "EIP712Domain") || typeKeys[0];
+        signTypedData: async ({ domain, types, primaryType, message }) => {
           const normalizedDomain: any = { ...domain };
           // If the domain specifies a chainId, switch to it before signing
           const domainChainId = Number(normalizedDomain?.chainId);

@@ -9,8 +9,8 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "@nillion/nuc": "^1.0.0",
-    "@nillion/secretvaults": "^1.0.0",
+    "@nillion/nuc": "^1.1.1",
+    "@nillion/secretvaults": "^1.1.0",
     "@tanstack/react-query": "^5.90.9",
     "next": "16.0.3",
     "react": "19.2.0",
