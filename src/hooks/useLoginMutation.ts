@@ -1,5 +1,5 @@
-import { Codec, NilauthClient } from "@nillion/nuc";
-import { SecretVaultBuilderClient } from "@nillion/secretvaults";
+import { Builder, type Command, NilauthClient } from "@nillion/nuc";
+import { NucCmd, SecretVaultBuilderClient } from "@nillion/secretvaults";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { NETWORK_CONFIG } from "@/config";
 import { useLogContext } from "@/context/LogContext";
@@ -11,16 +11,14 @@ async function login(
   signer: ReturnType<typeof useNillion>["state"]["signer"],
   log: ReturnType<typeof useLogContext>["log"],
   getStoredRootToken: () => string | null,
-  getStoredNildbTokens: () => Record<string, string> | null,
 ): Promise<Session> {
   if (!signer) {
     throw new Error("Signer not available");
   }
 
   const storedRootToken = getStoredRootToken();
-  const storedNildbTokens = getStoredNildbTokens();
 
-  if (!storedRootToken || !storedNildbTokens) {
+  if (!storedRootToken) {
     throw new Error("No stored session found to login.");
   }
 
@@ -39,8 +37,22 @@ async function login(
   });
 
   log("✅ Clients re-hydrated.");
-  const rootToken = Codec.decodeBase64Url(storedRootToken);
-  const nildbTokens = storedNildbTokens;
+
+  log("🔑 Refreshing root authorization token...");
+  await nillionClient.refreshRootToken();
+  const rootToken = nillionClient.rootToken;
+  log("✅ Root token refreshed.");
+
+  log(`🔨 Minting fresh invocation tokens for ${nillionClient.nodes.length} NilDB nodes...`);
+  const nildbTokens: Record<string, string> = {};
+  for (const node of nillionClient.nodes) {
+    nildbTokens[node.id.didString] = await Builder.invocationFrom(rootToken)
+      .audience(node.id)
+      .command(NucCmd.nil.db.root as Command)
+      .expiresIn(86400)
+      .signAndSerialize(signer);
+  }
+  log("✅ All node tokens minted.");
 
   log("🔍 Checking for existing builder profile...");
   let profileExists = false;
@@ -83,14 +95,15 @@ async function login(
 export const useLoginMutation = () => {
   const { log } = useLogContext();
   const { state } = useNillion();
-  const { getStoredRootToken, getStoredNildbTokens } = usePersistedConnection();
+  const { getStoredRootToken, setStoredNildbTokens } = usePersistedConnection();
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: () => login(state.signer, log, getStoredRootToken, getStoredNildbTokens),
+    mutationFn: () => login(state.signer, log, getStoredRootToken),
     onSuccess: async (data) => {
       log("✅ Session re-established.");
       queryClient.setQueryData(["session"], data);
+      setStoredNildbTokens(data.nildbTokens);
       await queryClient.invalidateQueries({ queryKey: ["subscriptionStatus"] });
       await queryClient.invalidateQueries({ queryKey: ["builderProfile"] });
     },
